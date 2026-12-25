@@ -1,0 +1,326 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  
+  
+  <title>离线词典里，为什么删掉「工单状态」还能查到它？ | Engineering Notes</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no">
+  <meta name="description" content="用三行 CSV 和一组 HTTP 请求，复现从切词、补录到重启、撤销的全过程，分清自定义译法和词典基线。">
+<meta property="og:type" content="article">
+<meta property="og:title" content="离线词典里，为什么删掉「工单状态」还能查到它？">
+<meta property="og:url" content="http://lc-crypto-max.github.io/2026/12/25/offline-dictionary-terms/index.html">
+<meta property="og:site_name" content="Engineering Notes">
+<meta property="og:description" content="用三行 CSV 和一组 HTTP 请求，复现从切词、补录到重启、撤销的全过程，分清自定义译法和词典基线。">
+<meta property="og:locale" content="zh_CN">
+<meta property="article:published_time" content="2026-12-25T06:15:00.000Z">
+<meta property="article:modified_time" content="2026-12-25T07:21:13.543Z">
+<meta property="article:author" content="LC-crypto-max">
+<meta property="article:tag" content="Go">
+<meta property="article:tag" content="后端开发">
+<meta property="article:tag" content="离线词典">
+<meta name="twitter:card" content="summary">
+  
+    <link rel="alternate" href="/atom.xml" title="Engineering Notes" type="application/atom+xml">
+  
+  
+    <link rel="shortcut icon" href="/favicon.png">
+  
+  
+  
+<link rel="stylesheet" href="/css/style.css">
+
+  
+    
+<link rel="stylesheet" href="/fancybox/jquery.fancybox.min.css">
+
+  
+  
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/fork-awesome@1.2.0/css/fork-awesome.min.css">
+
+<meta name="generator" content="Hexo 8.1.2"></head>
+
+<body>
+  <div id="container">
+    <div id="wrap">
+      <header id="header">
+  <div id="banner"></div>
+  <div id="header-outer" class="outer">
+    <div id="header-title" class="inner">
+      <h1 id="logo-wrap">
+        <a href="/" id="logo">Engineering Notes</a>
+      </h1>
+      
+        <h2 id="subtitle-wrap">
+          <a href="/" id="subtitle">记录技术成长</a>
+        </h2>
+      
+    </div>
+    <div id="header-inner" class="inner">
+      <nav id="main-nav">
+        <a id="main-nav-toggle" class="nav-icon"><span class="fa fa-bars"></span></a>
+        
+          <a class="main-nav-link" href="/">Home</a>
+        
+          <a class="main-nav-link" href="/archives/">Archives</a>
+        
+          <a class="main-nav-link" href="/projects/">自建项目</a>
+        
+      </nav>
+      <nav id="sub-nav">
+        
+        
+          <a class="nav-icon" href="/atom.xml" title="RSS 订阅"><span class="fa fa-rss"></span></a>
+        
+        <a class="nav-icon nav-search-btn" title="搜索"><span class="fa fa-search"></span></a>
+      </nav>
+      <div id="search-form-wrap">
+        <form action="//google.com/search" method="get" accept-charset="UTF-8" class="search-form"><input type="search" name="q" class="search-form-input" placeholder="搜索"><button type="submit" class="search-form-submit">&#xF002;</button><input type="hidden" name="sitesearch" value="http://Lc-crypto-max.github.io"></form>
+      </div>
+    </div>
+  </div>
+</header>
+
+      <div class="outer">
+        <section id="main"><article id="post-offline-dictionary-terms" class="h-entry article article-type-post" itemprop="blogPost" itemscope itemtype="https://schema.org/BlogPosting">
+  <div class="article-meta">
+    <a href="/2026/12/25/offline-dictionary-terms/" class="article-date">
+  <time class="dt-published" datetime="2026-12-25T06:15:00.000Z" itemprop="datePublished">2026-12-25</time>
+</a>
+    
+  <div class="article-category">
+    <a class="article-category-link" href="/categories/%E8%87%AA%E5%BB%BA%E9%A1%B9%E7%9B%AE/">自建项目</a>
+  </div>
+
+  </div>
+  <div class="article-inner">
+    
+    
+      <header class="article-header">
+        
+  
+    <h1 class="p-name article-title" itemprop="headline name">
+      离线词典里，为什么删掉「工单状态」还能查到它？
+    </h1>
+  
+
+      </header>
+    
+    <div class="e-content article-entry" itemprop="articleBody">
+      
+        <p>同一个「工单」，在车间排产界面里可能叫 <code>work order</code>，在客服系统里又常写成 <code>ticket</code>。如果只想让客服页面的「工单状态」显示成 <code>ticket status</code>，直接改掉「工单」这个词，别的页面也可能跟着变。</p>
+<p>我给自己的离线词典加过补录和撤销功能。这次只补一个完整短语，重启服务，再把短语删掉。最后一次查询依然返回 <code>200</code>，但译法换了。</p>
+<span id="more"></span>
+
+<h2 id="从一份很小的词表开始"><a href="#从一份很小的词表开始" class="headerlink" title="从一份很小的词表开始"></a>从一份很小的词表开始</h2><p>下面用 <a target="_blank" rel="noopener" href="https://github.com/LC-crypto-max/offline-dictionary">Offline Dictionary</a> 的 <code>26e321b</code> 版本和 PowerShell。准备好 Go 1.22 或更高版本，在一个新目录里运行。演示服务只监听本机，示例假设没有设置 <code>WRITE_TOKEN</code>。</p>
+<figure class="highlight powershell"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br></pre></td><td class="code"><pre><span class="line">git clone https://github.com/LC<span class="literal">-crypto-max</span>/offline<span class="literal">-dictionary</span>.git</span><br><span class="line"><span class="built_in">cd</span> offline<span class="literal">-dictionary</span></span><br><span class="line">git <span class="keyword">switch</span> <span class="literal">--detach</span> <span class="number">26</span>e321b</span><br><span class="line"><span class="string">&#x27;word,translation&#x27;</span>, <span class="string">&#x27;工单,work order&#x27;</span>, <span class="string">&#x27;状态,status&#x27;</span>, <span class="string">&#x27;工单号,work order number&#x27;</span> |</span><br><span class="line">  <span class="built_in">Set-Content</span> <span class="literal">-Encoding</span> utf8 demo.csv</span><br><span class="line">go build <span class="literal">-o</span> dict.exe ./cmd/offline<span class="literal">-dictionary</span></span><br><span class="line">.\dict.exe serve <span class="literal">-addr</span> <span class="number">127.0</span>.<span class="number">0.1</span>:<span class="number">18081</span> <span class="literal">-dict</span> demo.csv <span class="literal">-custom-dict</span> work.jsonl</span><br></pre></td></tr></table></figure>
+
+<p>词表里有「工单」和「状态」，没有「工单状态」。第三个词「工单号」留着做对照，看看改一个短语会不会影响另一个短语。</p>
+<p>另开一个 PowerShell 窗口，后面的请求都在这个窗口执行。</p>
+<figure class="highlight powershell"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br></pre></td><td class="code"><pre><span class="line"><span class="variable">$api</span> = <span class="string">&#x27;http://127.0.0.1:18081/api/v1/lookup&#x27;</span></span><br><span class="line"><span class="function"><span class="keyword">function</span> <span class="title">Lookup</span><span class="params">(<span class="variable">$word</span>)</span></span> &#123;</span><br><span class="line">  <span class="variable">$q</span> = [<span class="type">uri</span>]::EscapeDataString(<span class="variable">$word</span>)</span><br><span class="line">  <span class="built_in">Invoke-RestMethod</span> <span class="string">&quot;<span class="variable">$</span>&#123;api&#125;?word=<span class="variable">$q</span>&amp;limit=0&quot;</span></span><br><span class="line">&#125;</span><br><span class="line">Lookup <span class="string">&#x27;工单状态&#x27;</span></span><br></pre></td></tr></table></figure>
+
+<p>第一次查询就有结果。</p>
+<figure class="highlight json"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line"><span class="punctuation">&#123;</span><span class="attr">&quot;word&quot;</span><span class="punctuation">:</span><span class="string">&quot;工单状态&quot;</span><span class="punctuation">,</span><span class="attr">&quot;best&quot;</span><span class="punctuation">:</span><span class="string">&quot;work order status&quot;</span><span class="punctuation">,</span><span class="attr">&quot;translations&quot;</span><span class="punctuation">:</span><span class="punctuation">[</span><span class="string">&quot;work order status&quot;</span><span class="punctuation">]</span><span class="punctuation">,</span><span class="attr">&quot;fallback&quot;</span><span class="punctuation">:</span><span class="literal"><span class="keyword">true</span></span><span class="punctuation">&#125;</span></span><br></pre></td></tr></table></figure>
+
+<p>这里值得看的是 <code>fallback</code>。它告诉调用方，这几个英文单词是服务临时拼出来的。用作查词提示挺方便，直接拿去当产品界面上的固定文案，就容易和团队约定的译法不一致。</p>
+<h2 id="只改客服界面要用的短语"><a href="#只改客服界面要用的短语" class="headerlink" title="只改客服界面要用的短语"></a>只改客服界面要用的短语</h2><figure class="highlight powershell"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br></pre></td><td class="code"><pre><span class="line"><span class="variable">$json</span> = <span class="selector-tag">@</span>&#123; word = <span class="string">&#x27;工单状态&#x27;</span>; translation = <span class="string">&#x27;ticket status&#x27;</span> &#125; | <span class="built_in">ConvertTo-Json</span></span><br><span class="line"><span class="built_in">Invoke-RestMethod</span> <span class="literal">-Method</span> Post <span class="literal">-Uri</span> <span class="variable">$api</span> <span class="literal">-ContentType</span> <span class="string">&#x27;application/json; charset=utf-8&#x27;</span> `</span><br><span class="line">  <span class="literal">-Body</span> ([<span class="type">Text.Encoding</span>]::UTF8.GetBytes(<span class="variable">$json</span>))</span><br><span class="line">Lookup <span class="string">&#x27;工单状态&#x27;</span></span><br><span class="line">Lookup <span class="string">&#x27;工单&#x27;</span></span><br><span class="line">Lookup <span class="string">&#x27;工单号&#x27;</span></span><br></pre></td></tr></table></figure>
+
+<p>我拿到的写入状态码是 <code>201</code>。刚刚还能查到翻译，为什么现在算新增？因为这是第一次把「工单状态」作为一个完整词头写进词典。</p>
+<table>
+<thead>
+<tr>
+<th>查询</th>
+<th>补录前</th>
+<th>补录后</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>工单状态</td>
+<td>work order status</td>
+<td>ticket status</td>
+</tr>
+<tr>
+<td>工单</td>
+<td>work order</td>
+<td>work order</td>
+</tr>
+<tr>
+<td>工单号</td>
+<td>work order number</td>
+<td>work order number</td>
+</tr>
+</tbody></table>
+<p>补录后再查完整短语，响应里没有 <code>fallback</code> 字段。Go 的响应结构给这个布尔值加了 <code>omitempty</code>，值为 <code>false</code> 时就省略了。写客户端时，我只在 <code>fallback</code> 明确为 <code>true</code> 时显示「按词拼接」提示。</p>
+<h2 id="重启以后，再撤销一次"><a href="#重启以后，再撤销一次" class="headerlink" title="重启以后，再撤销一次"></a>重启以后，再撤销一次</h2><p>在第一个窗口按 <code>Ctrl+C</code> 停掉服务，重新运行刚才的 <code>serve</code> 命令，沿用同一份 <code>work.jsonl</code>。再回到第二个窗口。</p>
+<figure class="highlight powershell"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br></pre></td><td class="code"><pre><span class="line">Lookup <span class="string">&#x27;工单状态&#x27;</span></span><br><span class="line"><span class="variable">$q</span> = [<span class="type">uri</span>]::EscapeDataString(<span class="string">&#x27;工单状态&#x27;</span>)</span><br><span class="line"><span class="built_in">Invoke-RestMethod</span> <span class="literal">-Method</span> Delete <span class="literal">-Uri</span> <span class="string">&quot;<span class="variable">$</span>&#123;api&#125;?word=<span class="variable">$q</span>&quot;</span></span><br><span class="line">Lookup <span class="string">&#x27;工单状态&#x27;</span></span><br></pre></td></tr></table></figure>
+
+<p>重启后第一次查，首选译法仍是 <code>ticket status</code>。接着，删除接口返回了下面这条记录。</p>
+<figure class="highlight json"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line"><span class="punctuation">&#123;</span><span class="attr">&quot;word&quot;</span><span class="punctuation">:</span><span class="string">&quot;工单状态&quot;</span><span class="punctuation">,</span><span class="attr">&quot;deleted&quot;</span><span class="punctuation">:</span><span class="literal"><span class="keyword">true</span></span><span class="punctuation">,</span><span class="attr">&quot;restored_base&quot;</span><span class="punctuation">:</span><span class="literal"><span class="keyword">false</span></span><span class="punctuation">&#125;</span></span><br></pre></td></tr></table></figure>
+
+<p><code>deleted</code> 表示自定义词条已经撤销。<code>restored_base</code> 为 <code>false</code>，因为 CSV 里从来没有「工单状态」这个完整词头。最后一次请求又走了切词，结果回到 <code>work order status</code>，<code>fallback</code> 也重新出现了。</p>
+<p>在第一个窗口停掉服务后，打开 <code>work.jsonl</code>，能看到这两行。</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line">&#123;&quot;word&quot;:&quot;工单状态&quot;,&quot;translations&quot;:[&quot;ticket status&quot;]&#125;</span><br><span class="line">&#123;&quot;op&quot;:&quot;delete&quot;,&quot;word&quot;:&quot;工单状态&quot;&#125;</span><br></pre></td></tr></table></figure>
+
+<p>服务启动时按顺序读取这份文件。先读到补录，再读到撤销，所以再重启一次，旧的 <code>ticket status</code> 也不会重新冒出来。</p>
+<h2 id="再换一个词试试"><a href="#再换一个词试试" class="headerlink" title="再换一个词试试"></a>再换一个词试试</h2><p>我把相同的操作用在「工单」上，先补录 <code>ticket</code>，再撤销。这个词原本就在 CSV 里，删除响应的 <code>restored_base</code> 变成了 <code>true</code>，下一次精确查询直接得到 <code>work order</code>。</p>
+<p>排查这类问题时，我会先看两个字段。删除时看 <code>restored_base</code>，判断原始词表里有没有这个完整词头。查询时看 <code>fallback</code>，判断当前译法是否由多个词拼成。只盯着 HTTP 状态码，就会把「撤销成功，仍能切词」误判成删除失败。</p>
+<p>还有个使用边界。同一份词库给「工单状态」补录一次，所有查这个完整短语的调用方都会读到新译法。如果车间和客服需要给<strong>同一个短语</strong>指定不同翻译，我会给它们分别配置词表、增量文件和服务端口。</p>
+<p>源码里有三处适合接着看，分别是<a target="_blank" rel="noopener" href="https://github.com/LC-crypto-max/offline-dictionary/blob/26e321bfd6430d8f9b780169508dbf4a3afba8ba/internal/server/handler.go#L175-L221">查询时何时切词</a>、<a target="_blank" rel="noopener" href="https://github.com/LC-crypto-max/offline-dictionary/blob/26e321bfd6430d8f9b780169508dbf4a3afba8ba/internal/dict/segment.go#L106-L221">如何给切分路径打分</a>和<a target="_blank" rel="noopener" href="https://github.com/LC-crypto-max/offline-dictionary/blob/26e321bfd6430d8f9b780169508dbf4a3afba8ba/internal/dict/store.go#L313">撤销后如何恢复原词条</a>。</p>
+<p><a href="/projects/">回到自建项目</a> · <a href="/2026/12/25/agora-search/">另一篇：在 Agora 搜「PostgreSQL 索引」，为什么完整匹配排第二？</a></p>
+
+      
+    </div>
+    <footer class="article-footer">
+      <a data-url="http://lc-crypto-max.github.io/2026/12/25/offline-dictionary-terms/" data-id="cuidi6gitPhFcWoOYsajZRFzr" data-title="离线词典里，为什么删掉「工单状态」还能查到它？" class="article-share-link"><span class="fa fa-share">分享</span></a>
+      
+      
+      
+  <ul class="article-tag-list" itemprop="keywords"><li class="article-tag-list-item"><a class="article-tag-list-link" href="/tags/Go/" rel="tag">Go</a></li><li class="article-tag-list-item"><a class="article-tag-list-link" href="/tags/%E5%90%8E%E7%AB%AF%E5%BC%80%E5%8F%91/" rel="tag">后端开发</a></li><li class="article-tag-list-item"><a class="article-tag-list-link" href="/tags/%E7%A6%BB%E7%BA%BF%E8%AF%8D%E5%85%B8/" rel="tag">离线词典</a></li></ul>
+
+    </footer>
+  </div>
+  
+    
+<nav id="article-nav">
+  
+    <a href="/2026/12/25/agora-search/" id="article-nav-newer" class="article-nav-link-wrap">
+      <strong class="article-nav-caption">前一篇</strong>
+      <div class="article-nav-title">
+        
+          在 Agora 搜「PostgreSQL 索引」，为什么完整匹配排第二？
+        
+      </div>
+    </a>
+  
+  
+    <a href="/2026/05/03/%E4%BB%8E%E9%9B%B6%E4%BD%BF%E7%94%A8-Code-X-Skill-%E6%9E%84%E5%BB%BA-Spring-Boot-%E8%AE%A2%E5%8D%95%E7%B3%BB%E7%BB%9F/" id="article-nav-older" class="article-nav-link-wrap">
+      <strong class="article-nav-caption">后一篇</strong>
+      <div class="article-nav-title">从零使用-Code-X-Skill-构建-Spring-Boot-订单系统</div>
+    </a>
+  
+</nav>
+
+  
+</article>
+
+
+</section>
+        
+          <aside id="sidebar">
+  
+    
+  <div class="widget-wrap">
+    <h3 class="widget-title">分类</h3>
+    <div class="widget">
+      <ul class="category-list"><li class="category-list-item"><a class="category-list-link" href="/categories/AI-%E5%B7%A5%E5%85%B7%E5%AE%9E%E8%B7%B5/">AI 工具实践</a></li><li class="category-list-item"><a class="category-list-link" href="/categories/%E4%B8%AD%E9%97%B4%E4%BB%B6/">中间件</a></li><li class="category-list-item"><a class="category-list-link" href="/categories/%E8%87%AA%E5%BB%BA%E9%A1%B9%E7%9B%AE/">自建项目</a></li></ul>
+    </div>
+  </div>
+
+
+  
+    
+  <div class="widget-wrap">
+    <h3 class="widget-title">标签</h3>
+    <div class="widget">
+      <ul class="tag-list" itemprop="keywords"><li class="tag-list-item"><a class="tag-list-link" href="/tags/AI-%E5%B7%A5%E7%A8%8B/" rel="tag">AI 工程</a></li><li class="tag-list-item"><a class="tag-list-link" href="/tags/AI%E5%B7%A5%E7%A8%8B/" rel="tag">AI工程</a></li><li class="tag-list-item"><a class="tag-list-link" href="/tags/Agora/" rel="tag">Agora</a></li><li class="tag-list-item"><a class="tag-list-link" href="/tags/Codex/" rel="tag">Codex</a></li><li class="tag-list-item"><a class="tag-list-link" href="/tags/Elasticsearch/" rel="tag">Elasticsearch</a></li><li class="tag-list-item"><a class="tag-list-link" href="/tags/Go/" rel="tag">Go</a></li><li class="tag-list-item"><a class="tag-list-link" href="/tags/Hexo/" rel="tag">Hexo</a></li><li class="tag-list-item"><a class="tag-list-link" href="/tags/Java/" rel="tag">Java</a></li><li class="tag-list-item"><a class="tag-list-link" href="/tags/Linux/" rel="tag">Linux</a></li><li class="tag-list-item"><a class="tag-list-link" href="/tags/PostgreSQL/" rel="tag">PostgreSQL</a></li><li class="tag-list-item"><a class="tag-list-link" href="/tags/RabbitMQ/" rel="tag">RabbitMQ</a></li><li class="tag-list-item"><a class="tag-list-link" href="/tags/Redis/" rel="tag">Redis</a></li><li class="tag-list-item"><a class="tag-list-link" href="/tags/Skill/" rel="tag">Skill</a></li><li class="tag-list-item"><a class="tag-list-link" href="/tags/Spring-Boot/" rel="tag">Spring Boot</a></li><li class="tag-list-item"><a class="tag-list-link" href="/tags/SpringBoot/" rel="tag">SpringBoot</a></li><li class="tag-list-item"><a class="tag-list-link" href="/tags/%E4%B8%AD%E9%97%B4%E4%BB%B6/" rel="tag">中间件</a></li><li class="tag-list-item"><a class="tag-list-link" href="/tags/%E5%8D%9A%E5%AE%A2/" rel="tag">博客</a></li><li class="tag-list-item"><a class="tag-list-link" href="/tags/%E5%90%8E%E7%AB%AF%E5%BC%80%E5%8F%91/" rel="tag">后端开发</a></li><li class="tag-list-item"><a class="tag-list-link" href="/tags/%E5%B7%A5%E7%A8%8B%E5%AE%9E%E8%B7%B5/" rel="tag">工程实践</a></li><li class="tag-list-item"><a class="tag-list-link" href="/tags/%E6%90%9C%E7%B4%A2%E5%BC%95%E6%93%8E/" rel="tag">搜索引擎</a></li><li class="tag-list-item"><a class="tag-list-link" href="/tags/%E6%95%B0%E6%8D%AE%E5%BA%93/" rel="tag">数据库</a></li><li class="tag-list-item"><a class="tag-list-link" href="/tags/%E6%B6%88%E6%81%AF%E9%98%9F%E5%88%97/" rel="tag">消息队列</a></li><li class="tag-list-item"><a class="tag-list-link" href="/tags/%E7%A6%BB%E7%BA%BF%E8%AF%8D%E5%85%B8/" rel="tag">离线词典</a></li></ul>
+    </div>
+  </div>
+
+
+  
+    
+  <div class="widget-wrap">
+    <h3 class="widget-title">标签云</h3>
+    <div class="widget tagcloud">
+      <a href="/tags/AI-%E5%B7%A5%E7%A8%8B/" style="font-size: 10px;">AI 工程</a> <a href="/tags/AI%E5%B7%A5%E7%A8%8B/" style="font-size: 10px;">AI工程</a> <a href="/tags/Agora/" style="font-size: 10px;">Agora</a> <a href="/tags/Codex/" style="font-size: 15px;">Codex</a> <a href="/tags/Elasticsearch/" style="font-size: 10px;">Elasticsearch</a> <a href="/tags/Go/" style="font-size: 15px;">Go</a> <a href="/tags/Hexo/" style="font-size: 10px;">Hexo</a> <a href="/tags/Java/" style="font-size: 10px;">Java</a> <a href="/tags/Linux/" style="font-size: 10px;">Linux</a> <a href="/tags/PostgreSQL/" style="font-size: 10px;">PostgreSQL</a> <a href="/tags/RabbitMQ/" style="font-size: 10px;">RabbitMQ</a> <a href="/tags/Redis/" style="font-size: 10px;">Redis</a> <a href="/tags/Skill/" style="font-size: 10px;">Skill</a> <a href="/tags/Spring-Boot/" style="font-size: 10px;">Spring Boot</a> <a href="/tags/SpringBoot/" style="font-size: 10px;">SpringBoot</a> <a href="/tags/%E4%B8%AD%E9%97%B4%E4%BB%B6/" style="font-size: 10px;">中间件</a> <a href="/tags/%E5%8D%9A%E5%AE%A2/" style="font-size: 10px;">博客</a> <a href="/tags/%E5%90%8E%E7%AB%AF%E5%BC%80%E5%8F%91/" style="font-size: 20px;">后端开发</a> <a href="/tags/%E5%B7%A5%E7%A8%8B%E5%AE%9E%E8%B7%B5/" style="font-size: 10px;">工程实践</a> <a href="/tags/%E6%90%9C%E7%B4%A2%E5%BC%95%E6%93%8E/" style="font-size: 15px;">搜索引擎</a> <a href="/tags/%E6%95%B0%E6%8D%AE%E5%BA%93/" style="font-size: 10px;">数据库</a> <a href="/tags/%E6%B6%88%E6%81%AF%E9%98%9F%E5%88%97/" style="font-size: 10px;">消息队列</a> <a href="/tags/%E7%A6%BB%E7%BA%BF%E8%AF%8D%E5%85%B8/" style="font-size: 10px;">离线词典</a>
+    </div>
+  </div>
+
+  
+    
+  <div class="widget-wrap">
+    <h3 class="widget-title">归档</h3>
+    <div class="widget">
+      <ul class="archive-list"><li class="archive-list-item"><a class="archive-list-link" href="/archives/2026/12/">十二月 2026</a></li><li class="archive-list-item"><a class="archive-list-link" href="/archives/2026/05/">五月 2026</a></li><li class="archive-list-item"><a class="archive-list-link" href="/archives/2026/04/">四月 2026</a></li><li class="archive-list-item"><a class="archive-list-link" href="/archives/2026/03/">三月 2026</a></li></ul>
+    </div>
+  </div>
+
+
+  
+    
+  <div class="widget-wrap">
+    <h3 class="widget-title">最新文章</h3>
+    <div class="widget">
+      <ul>
+        
+          <li>
+            <a href="/2026/12/25/agora-search/">在 Agora 搜「PostgreSQL 索引」，为什么完整匹配排第二？</a>
+          </li>
+        
+          <li>
+            <a href="/2026/12/25/offline-dictionary-terms/">离线词典里，为什么删掉「工单状态」还能查到它？</a>
+          </li>
+        
+          <li>
+            <a href="/2026/05/03/%E4%BB%8E%E9%9B%B6%E4%BD%BF%E7%94%A8-Code-X-Skill-%E6%9E%84%E5%BB%BA-Spring-Boot-%E8%AE%A2%E5%8D%95%E7%B3%BB%E7%BB%9F/">从零使用-Code-X-Skill-构建-Spring-Boot-订单系统</a>
+          </li>
+        
+          <li>
+            <a href="/2026/04/08/vibe-coding%E5%AE%9E%E6%88%98/">vibe coding实战</a>
+          </li>
+        
+          <li>
+            <a href="/2026/03/25/Elasticsearch-%E5%85%A5%E9%97%A8%E5%AE%9E%E6%88%98%EF%BC%9A%E5%9C%A8-Ubuntu-%E8%99%9A%E6%8B%9F%E6%9C%BA%E4%B8%AD%E6%90%AD%E5%BB%BA-ES-%E5%B9%B6%E5%AE%8C%E6%88%90%E7%B4%A2%E5%BC%95%E4%B8%8E%E6%9F%A5%E8%AF%A2/">Elasticsearch 入门实战：在 Ubuntu 虚拟机中搭建 ES 并完成索引与查询</a>
+          </li>
+        
+      </ul>
+    </div>
+  </div>
+
+  
+</aside>
+        
+      </div>
+      <footer id="footer">
+  
+  <div class="outer">
+    <div id="footer-info" class="inner">
+      
+      &copy; 2026 LC-crypto-max<br>
+      Powered by <a href="https://hexo.io/" target="_blank">Hexo</a>
+    </div>
+  </div>
+</footer>
+
+    </div>
+    <nav id="mobile-nav">
+  
+    <a href="/" class="mobile-nav-link">Home</a>
+  
+    <a href="/archives/" class="mobile-nav-link">Archives</a>
+  
+    <a href="/projects/" class="mobile-nav-link">自建项目</a>
+  
+</nav>
+    
+
+
+<script src="/js/jquery-3.6.4.min.js"></script>
+
+
+
+  
+<script src="/fancybox/jquery.fancybox.min.js"></script>
+
+
+
+
+<script src="/js/script.js"></script>
+
+
+
+
+
+  </div>
+</body>
+</html>

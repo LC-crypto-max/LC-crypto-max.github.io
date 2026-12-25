@@ -1,0 +1,346 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  
+  
+  <title>在 Agora 搜「PostgreSQL 索引」，为什么完整匹配排第二？ | Engineering Notes</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no">
+  <meta name="description" content="用两条真实的演示数据，拆开看 Agora 怎样搜索回复，以及标题和完整短语各自给了多少分。">
+<meta property="og:type" content="article">
+<meta property="og:title" content="在 Agora 搜「PostgreSQL 索引」，为什么完整匹配排第二？">
+<meta property="og:url" content="http://lc-crypto-max.github.io/2026/12/25/agora-search/index.html">
+<meta property="og:site_name" content="Engineering Notes">
+<meta property="og:description" content="用两条真实的演示数据，拆开看 Agora 怎样搜索回复，以及标题和完整短语各自给了多少分。">
+<meta property="og:locale" content="zh_CN">
+<meta property="article:published_time" content="2026-12-25T06:26:00.000Z">
+<meta property="article:modified_time" content="2026-12-25T07:20:17.530Z">
+<meta property="article:author" content="LC-crypto-max">
+<meta property="article:tag" content="Agora">
+<meta property="article:tag" content="Go">
+<meta property="article:tag" content="PostgreSQL">
+<meta property="article:tag" content="搜索引擎">
+<meta name="twitter:card" content="summary">
+  
+    <link rel="alternate" href="/atom.xml" title="Engineering Notes" type="application/atom+xml">
+  
+  
+    <link rel="shortcut icon" href="/favicon.png">
+  
+  
+  
+<link rel="stylesheet" href="/css/style.css">
+
+  
+    
+<link rel="stylesheet" href="/fancybox/jquery.fancybox.min.css">
+
+  
+  
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/fork-awesome@1.2.0/css/fork-awesome.min.css">
+
+<meta name="generator" content="Hexo 8.1.2"></head>
+
+<body>
+  <div id="container">
+    <div id="wrap">
+      <header id="header">
+  <div id="banner"></div>
+  <div id="header-outer" class="outer">
+    <div id="header-title" class="inner">
+      <h1 id="logo-wrap">
+        <a href="/" id="logo">Engineering Notes</a>
+      </h1>
+      
+        <h2 id="subtitle-wrap">
+          <a href="/" id="subtitle">记录技术成长</a>
+        </h2>
+      
+    </div>
+    <div id="header-inner" class="inner">
+      <nav id="main-nav">
+        <a id="main-nav-toggle" class="nav-icon"><span class="fa fa-bars"></span></a>
+        
+          <a class="main-nav-link" href="/">Home</a>
+        
+          <a class="main-nav-link" href="/archives/">Archives</a>
+        
+          <a class="main-nav-link" href="/projects/">自建项目</a>
+        
+      </nav>
+      <nav id="sub-nav">
+        
+        
+          <a class="nav-icon" href="/atom.xml" title="RSS 订阅"><span class="fa fa-rss"></span></a>
+        
+        <a class="nav-icon nav-search-btn" title="搜索"><span class="fa fa-search"></span></a>
+      </nav>
+      <div id="search-form-wrap">
+        <form action="//google.com/search" method="get" accept-charset="UTF-8" class="search-form"><input type="search" name="q" class="search-form-input" placeholder="搜索"><button type="submit" class="search-form-submit">&#xF002;</button><input type="hidden" name="sitesearch" value="http://Lc-crypto-max.github.io"></form>
+      </div>
+    </div>
+  </div>
+</header>
+
+      <div class="outer">
+        <section id="main"><article id="post-agora-search" class="h-entry article article-type-post" itemprop="blogPost" itemscope itemtype="https://schema.org/BlogPosting">
+  <div class="article-meta">
+    <a href="/2026/12/25/agora-search/" class="article-date">
+  <time class="dt-published" datetime="2026-12-25T06:26:00.000Z" itemprop="datePublished">2026-12-25</time>
+</a>
+    
+  <div class="article-category">
+    <a class="article-category-link" href="/categories/%E8%87%AA%E5%BB%BA%E9%A1%B9%E7%9B%AE/">自建项目</a>
+  </div>
+
+  </div>
+  <div class="article-inner">
+    
+    
+      <header class="article-header">
+        
+  
+    <h1 class="p-name article-title" itemprop="headline name">
+      在 Agora 搜「PostgreSQL 索引」，为什么完整匹配排第二？
+    </h1>
+  
+
+      </header>
+    
+    <div class="e-content article-entry" itemprop="articleBody">
+      
+        <p>我在自己写的论坛 Agora 里搜了一次 <code>postgresql 索引</code>。第一条是 PostgreSQL 19 的调优笔记，第二条是讲混合搜索的帖子。点进第二篇，有人在回复里原样写了「postgresql 索引」。回头再看第一篇的标题，两个词中间隔着一长串字。</p>
+<p>如果你也习惯凭一句回复找回旧帖，这个顺序可能有点奇怪。我把这次查询拆开看了一遍。</p>
+<span id="more"></span>
+
+<h2 id="先把两条帖子摆在一起"><a href="#先把两条帖子摆在一起" class="headerlink" title="先把两条帖子摆在一起"></a>先把两条帖子摆在一起</h2><p>这次用的是 <a target="_blank" rel="noopener" href="https://github.com/LC-crypto-max/Agora/blob/5da3fd8311c67c4bb3b4496c053d869d0e1020d7/internal/store/seed.go">Agora 的演示数据</a>。在一个全新的本地库中运行 <code>go run . -seed</code>，共生成五篇主题。下面两篇都命中了搜索词。</p>
+<table>
+<thead>
+<tr>
+<th>位置</th>
+<th>调优笔记</th>
+<th>混合搜索实践</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>标题</td>
+<td>PostgreSQL 19 本地开发调优笔记：GIN 索引、连接池与事务计数一致性</td>
+<td>PostgreSQL + Go 混合搜索实践：为什么选择 pg_trgm 召回 + BM25F 精排？</td>
+</tr>
+<tr>
+<td>标题命中</td>
+<td><code>postgresql</code> 和 <code>索引</code></td>
+<td><code>postgresql</code></td>
+</tr>
+<tr>
+<td>完整短语</td>
+<td>没有</td>
+<td>出现在回复里</td>
+</tr>
+</tbody></table>
+<p>想复现的话，可以按<a target="_blank" rel="noopener" href="https://github.com/LC-crypto-max/Agora#%E6%9C%AC%E5%9C%B0%E5%BF%AB%E9%80%9F%E5%90%AF%E5%8A%A8">本地启动说明</a>准备一个独立的演示库。示例账号只用于本机体验。服务启动后，另开一个终端执行下面的命令。</p>
+<figure class="highlight sh"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><span class="line">curl -G <span class="string">&#x27;http://127.0.0.1:8080/api/v1/search&#x27;</span> \</span><br><span class="line">  --data-urlencode <span class="string">&#x27;q=postgresql 索引&#x27;</span> \</span><br><span class="line">  --data-urlencode <span class="string">&#x27;algo=bm25_pure&#x27;</span></span><br></pre></td></tr></table></figure>
+
+<p>我先选了 <code>bm25_pure</code>，让点赞、回复数量和发布时间都不影响这轮比较。返回的 <code>tokens</code> 是 <code>[&quot;postgresql&quot;,&quot;索引&quot;]</code>。每条结果里有一个 <code>breakdown</code>，网页上也可以展开评分明细。</p>
+<h2 id="第二篇的回复到底加了多少分"><a href="#第二篇的回复到底加了多少分" class="headerlink" title="第二篇的回复到底加了多少分"></a>第二篇的回复到底加了多少分</h2><table>
+<thead>
+<tr>
+<th>分数项</th>
+<th align="right">调优笔记</th>
+<th align="right">混合搜索实践</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>标题</td>
+<td align="right">5.37</td>
+<td align="right">2.93</td>
+</tr>
+<tr>
+<td>标签和版块</td>
+<td align="right">2.22</td>
+<td align="right">2.00</td>
+</tr>
+<tr>
+<td>正文</td>
+<td align="right">2.20</td>
+<td align="right">1.64</td>
+</tr>
+<tr>
+<td>回复</td>
+<td align="right">0.00</td>
+<td align="right">1.20</td>
+</tr>
+<tr>
+<td>完整短语加分</td>
+<td align="right">0.00</td>
+<td align="right">0.45</td>
+</tr>
+<tr>
+<td><strong>最终得分</strong></td>
+<td align="right"><strong>9.78</strong></td>
+<td align="right"><strong>8.22</strong></td>
+</tr>
+</tbody></table>
+<p>单看标题，第一篇就领先了 2.44 分。第二篇靠回复拿回 1.20 分，完整短语又拿了 0.45 分。两项加起来，仍然填不平标题上的差距。表里每一项都是独立四舍五入的，所以手算相加偶尔会差 0.01。</p>
+<p>这和我给各个位置设的权重有关。在 <a target="_blank" rel="noopener" href="https://github.com/LC-crypto-max/Agora/blob/5da3fd8311c67c4bb3b4496c053d869d0e1020d7/internal/search/engine.go#L175-L254">Go 排序代码</a>里，标题权重是 3.2，回复是 0.65。实际得分还会受词频和文本长度影响。完整短语则单独检查，按标题、正文、回复的顺序，命中第一处后就停止，分别加 2.2、0.9 或 0.45 分。</p>
+<p>我又把参数换成 <code>bm25f</code>。刚初始化时，两篇的分数分别是 <strong>11.26 和 9.95</strong>。第二篇互动更多，差距缩小了，名次没变。这个模式会考虑最近活跃时间，过几天再跑，数字可能不同。</p>
+<h2 id="如果只记得一句回复"><a href="#如果只记得一句回复" class="headerlink" title="如果只记得一句回复"></a>如果只记得一句回复</h2><p>换个更具体的词。搜 <code>联合主键防重赞</code>，这次只有调优笔记一条结果。标题得分是 0，回复得分是 5.41。还有个容易忽略的地方，正文居然也拿了 5.55 分。</p>
+<p>把 <code>tokens</code> 打开就清楚了。</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">联合   合主   主键   键防   防重   重赞</span><br></pre></td></tr></table></figure>
+
+<p>正文里有「联合主键」和「防重复点赞」，所以能命中其中几组。完整的「联合主键防重赞」只出现在回复里。这里的中文查询按相邻两个字滑动，看到「合主」这种组合，就能理解为什么搜索会带出一部分只碰巧用到相同字词的帖子。</p>
+<p>还有一个实际限制。<a target="_blank" rel="noopener" href="https://github.com/LC-crypto-max/Agora/blob/5da3fd8311c67c4bb3b4496c053d869d0e1020d7/internal/store/postgres.go#L704-L780">数据库查询</a>会检查标题、正文、标签、版块和回复，再按最近活跃时间取候选。当前搜索引擎最多取 250 篇交给 Go 排序。如果一篇旧帖在这一步就被截掉了，继续调高标题权重也找不回它。</p>
+<h2 id="我会怎么判断排序有没有改好"><a href="#我会怎么判断排序有没有改好" class="headerlink" title="我会怎么判断排序有没有改好"></a>我会怎么判断排序有没有改好</h2><p>这次两条查询让我想给搜索测试分两组。一组是「我要看某个主题」，例如 <code>PostgreSQL 索引</code>。另一组是「我记得有人说过这句话」，例如 <code>联合主键防重赞</code>。前一组关心首条结果是否切题，后一组还要看结果摘要能否把那句话直接展示出来。</p>
+<p>已有的测试能单独验证分词、标题加权和高亮。下载 <a target="_blank" rel="noopener" href="https://github.com/LC-crypto-max/Agora">Agora 源码</a> 后，在仓库根目录运行即可，不需要连接 PostgreSQL。</p>
+<figure class="highlight sh"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">go <span class="built_in">test</span> -count=1 -v ./internal/search</span><br></pre></td></tr></table></figure>
+
+<p>如果要继续改，我会先给第二组补一个测试。让正文只命中几个零散词，回复则命中整句，然后检查摘要选了哪一段。找回一篇旧帖以后，能少翻几十楼，对读者更有用。</p>
+<p><a href="/projects/">回到自建项目</a> · <a href="/2026/12/25/offline-dictionary-terms/">另一篇：删除自定义译法后，为什么还能查到结果？</a></p>
+
+      
+    </div>
+    <footer class="article-footer">
+      <a data-url="http://lc-crypto-max.github.io/2026/12/25/agora-search/" data-id="cuidONi6f4Dw6KJMWFx5bCABb" data-title="在 Agora 搜「PostgreSQL 索引」，为什么完整匹配排第二？" class="article-share-link"><span class="fa fa-share">分享</span></a>
+      
+      
+      
+  <ul class="article-tag-list" itemprop="keywords"><li class="article-tag-list-item"><a class="article-tag-list-link" href="/tags/Agora/" rel="tag">Agora</a></li><li class="article-tag-list-item"><a class="article-tag-list-link" href="/tags/Go/" rel="tag">Go</a></li><li class="article-tag-list-item"><a class="article-tag-list-link" href="/tags/PostgreSQL/" rel="tag">PostgreSQL</a></li><li class="article-tag-list-item"><a class="article-tag-list-link" href="/tags/%E6%90%9C%E7%B4%A2%E5%BC%95%E6%93%8E/" rel="tag">搜索引擎</a></li></ul>
+
+    </footer>
+  </div>
+  
+    
+<nav id="article-nav">
+  
+  
+    <a href="/2026/12/25/offline-dictionary-terms/" id="article-nav-older" class="article-nav-link-wrap">
+      <strong class="article-nav-caption">后一篇</strong>
+      <div class="article-nav-title">离线词典里，为什么删掉「工单状态」还能查到它？</div>
+    </a>
+  
+</nav>
+
+  
+</article>
+
+
+</section>
+        
+          <aside id="sidebar">
+  
+    
+  <div class="widget-wrap">
+    <h3 class="widget-title">分类</h3>
+    <div class="widget">
+      <ul class="category-list"><li class="category-list-item"><a class="category-list-link" href="/categories/AI-%E5%B7%A5%E5%85%B7%E5%AE%9E%E8%B7%B5/">AI 工具实践</a></li><li class="category-list-item"><a class="category-list-link" href="/categories/%E4%B8%AD%E9%97%B4%E4%BB%B6/">中间件</a></li><li class="category-list-item"><a class="category-list-link" href="/categories/%E8%87%AA%E5%BB%BA%E9%A1%B9%E7%9B%AE/">自建项目</a></li></ul>
+    </div>
+  </div>
+
+
+  
+    
+  <div class="widget-wrap">
+    <h3 class="widget-title">标签</h3>
+    <div class="widget">
+      <ul class="tag-list" itemprop="keywords"><li class="tag-list-item"><a class="tag-list-link" href="/tags/AI-%E5%B7%A5%E7%A8%8B/" rel="tag">AI 工程</a></li><li class="tag-list-item"><a class="tag-list-link" href="/tags/AI%E5%B7%A5%E7%A8%8B/" rel="tag">AI工程</a></li><li class="tag-list-item"><a class="tag-list-link" href="/tags/Agora/" rel="tag">Agora</a></li><li class="tag-list-item"><a class="tag-list-link" href="/tags/Codex/" rel="tag">Codex</a></li><li class="tag-list-item"><a class="tag-list-link" href="/tags/Elasticsearch/" rel="tag">Elasticsearch</a></li><li class="tag-list-item"><a class="tag-list-link" href="/tags/Go/" rel="tag">Go</a></li><li class="tag-list-item"><a class="tag-list-link" href="/tags/Hexo/" rel="tag">Hexo</a></li><li class="tag-list-item"><a class="tag-list-link" href="/tags/Java/" rel="tag">Java</a></li><li class="tag-list-item"><a class="tag-list-link" href="/tags/Linux/" rel="tag">Linux</a></li><li class="tag-list-item"><a class="tag-list-link" href="/tags/PostgreSQL/" rel="tag">PostgreSQL</a></li><li class="tag-list-item"><a class="tag-list-link" href="/tags/RabbitMQ/" rel="tag">RabbitMQ</a></li><li class="tag-list-item"><a class="tag-list-link" href="/tags/Redis/" rel="tag">Redis</a></li><li class="tag-list-item"><a class="tag-list-link" href="/tags/Skill/" rel="tag">Skill</a></li><li class="tag-list-item"><a class="tag-list-link" href="/tags/Spring-Boot/" rel="tag">Spring Boot</a></li><li class="tag-list-item"><a class="tag-list-link" href="/tags/SpringBoot/" rel="tag">SpringBoot</a></li><li class="tag-list-item"><a class="tag-list-link" href="/tags/%E4%B8%AD%E9%97%B4%E4%BB%B6/" rel="tag">中间件</a></li><li class="tag-list-item"><a class="tag-list-link" href="/tags/%E5%8D%9A%E5%AE%A2/" rel="tag">博客</a></li><li class="tag-list-item"><a class="tag-list-link" href="/tags/%E5%90%8E%E7%AB%AF%E5%BC%80%E5%8F%91/" rel="tag">后端开发</a></li><li class="tag-list-item"><a class="tag-list-link" href="/tags/%E5%B7%A5%E7%A8%8B%E5%AE%9E%E8%B7%B5/" rel="tag">工程实践</a></li><li class="tag-list-item"><a class="tag-list-link" href="/tags/%E6%90%9C%E7%B4%A2%E5%BC%95%E6%93%8E/" rel="tag">搜索引擎</a></li><li class="tag-list-item"><a class="tag-list-link" href="/tags/%E6%95%B0%E6%8D%AE%E5%BA%93/" rel="tag">数据库</a></li><li class="tag-list-item"><a class="tag-list-link" href="/tags/%E6%B6%88%E6%81%AF%E9%98%9F%E5%88%97/" rel="tag">消息队列</a></li><li class="tag-list-item"><a class="tag-list-link" href="/tags/%E7%A6%BB%E7%BA%BF%E8%AF%8D%E5%85%B8/" rel="tag">离线词典</a></li></ul>
+    </div>
+  </div>
+
+
+  
+    
+  <div class="widget-wrap">
+    <h3 class="widget-title">标签云</h3>
+    <div class="widget tagcloud">
+      <a href="/tags/AI-%E5%B7%A5%E7%A8%8B/" style="font-size: 10px;">AI 工程</a> <a href="/tags/AI%E5%B7%A5%E7%A8%8B/" style="font-size: 10px;">AI工程</a> <a href="/tags/Agora/" style="font-size: 10px;">Agora</a> <a href="/tags/Codex/" style="font-size: 15px;">Codex</a> <a href="/tags/Elasticsearch/" style="font-size: 10px;">Elasticsearch</a> <a href="/tags/Go/" style="font-size: 15px;">Go</a> <a href="/tags/Hexo/" style="font-size: 10px;">Hexo</a> <a href="/tags/Java/" style="font-size: 10px;">Java</a> <a href="/tags/Linux/" style="font-size: 10px;">Linux</a> <a href="/tags/PostgreSQL/" style="font-size: 10px;">PostgreSQL</a> <a href="/tags/RabbitMQ/" style="font-size: 10px;">RabbitMQ</a> <a href="/tags/Redis/" style="font-size: 10px;">Redis</a> <a href="/tags/Skill/" style="font-size: 10px;">Skill</a> <a href="/tags/Spring-Boot/" style="font-size: 10px;">Spring Boot</a> <a href="/tags/SpringBoot/" style="font-size: 10px;">SpringBoot</a> <a href="/tags/%E4%B8%AD%E9%97%B4%E4%BB%B6/" style="font-size: 10px;">中间件</a> <a href="/tags/%E5%8D%9A%E5%AE%A2/" style="font-size: 10px;">博客</a> <a href="/tags/%E5%90%8E%E7%AB%AF%E5%BC%80%E5%8F%91/" style="font-size: 20px;">后端开发</a> <a href="/tags/%E5%B7%A5%E7%A8%8B%E5%AE%9E%E8%B7%B5/" style="font-size: 10px;">工程实践</a> <a href="/tags/%E6%90%9C%E7%B4%A2%E5%BC%95%E6%93%8E/" style="font-size: 15px;">搜索引擎</a> <a href="/tags/%E6%95%B0%E6%8D%AE%E5%BA%93/" style="font-size: 10px;">数据库</a> <a href="/tags/%E6%B6%88%E6%81%AF%E9%98%9F%E5%88%97/" style="font-size: 10px;">消息队列</a> <a href="/tags/%E7%A6%BB%E7%BA%BF%E8%AF%8D%E5%85%B8/" style="font-size: 10px;">离线词典</a>
+    </div>
+  </div>
+
+  
+    
+  <div class="widget-wrap">
+    <h3 class="widget-title">归档</h3>
+    <div class="widget">
+      <ul class="archive-list"><li class="archive-list-item"><a class="archive-list-link" href="/archives/2026/12/">十二月 2026</a></li><li class="archive-list-item"><a class="archive-list-link" href="/archives/2026/05/">五月 2026</a></li><li class="archive-list-item"><a class="archive-list-link" href="/archives/2026/04/">四月 2026</a></li><li class="archive-list-item"><a class="archive-list-link" href="/archives/2026/03/">三月 2026</a></li></ul>
+    </div>
+  </div>
+
+
+  
+    
+  <div class="widget-wrap">
+    <h3 class="widget-title">最新文章</h3>
+    <div class="widget">
+      <ul>
+        
+          <li>
+            <a href="/2026/12/25/agora-search/">在 Agora 搜「PostgreSQL 索引」，为什么完整匹配排第二？</a>
+          </li>
+        
+          <li>
+            <a href="/2026/12/25/offline-dictionary-terms/">离线词典里，为什么删掉「工单状态」还能查到它？</a>
+          </li>
+        
+          <li>
+            <a href="/2026/05/03/%E4%BB%8E%E9%9B%B6%E4%BD%BF%E7%94%A8-Code-X-Skill-%E6%9E%84%E5%BB%BA-Spring-Boot-%E8%AE%A2%E5%8D%95%E7%B3%BB%E7%BB%9F/">从零使用-Code-X-Skill-构建-Spring-Boot-订单系统</a>
+          </li>
+        
+          <li>
+            <a href="/2026/04/08/vibe-coding%E5%AE%9E%E6%88%98/">vibe coding实战</a>
+          </li>
+        
+          <li>
+            <a href="/2026/03/25/Elasticsearch-%E5%85%A5%E9%97%A8%E5%AE%9E%E6%88%98%EF%BC%9A%E5%9C%A8-Ubuntu-%E8%99%9A%E6%8B%9F%E6%9C%BA%E4%B8%AD%E6%90%AD%E5%BB%BA-ES-%E5%B9%B6%E5%AE%8C%E6%88%90%E7%B4%A2%E5%BC%95%E4%B8%8E%E6%9F%A5%E8%AF%A2/">Elasticsearch 入门实战：在 Ubuntu 虚拟机中搭建 ES 并完成索引与查询</a>
+          </li>
+        
+      </ul>
+    </div>
+  </div>
+
+  
+</aside>
+        
+      </div>
+      <footer id="footer">
+  
+  <div class="outer">
+    <div id="footer-info" class="inner">
+      
+      &copy; 2026 LC-crypto-max<br>
+      Powered by <a href="https://hexo.io/" target="_blank">Hexo</a>
+    </div>
+  </div>
+</footer>
+
+    </div>
+    <nav id="mobile-nav">
+  
+    <a href="/" class="mobile-nav-link">Home</a>
+  
+    <a href="/archives/" class="mobile-nav-link">Archives</a>
+  
+    <a href="/projects/" class="mobile-nav-link">自建项目</a>
+  
+</nav>
+    
+
+
+<script src="/js/jquery-3.6.4.min.js"></script>
+
+
+
+  
+<script src="/fancybox/jquery.fancybox.min.js"></script>
+
+
+
+
+<script src="/js/script.js"></script>
+
+
+
+
+
+  </div>
+</body>
+</html>
