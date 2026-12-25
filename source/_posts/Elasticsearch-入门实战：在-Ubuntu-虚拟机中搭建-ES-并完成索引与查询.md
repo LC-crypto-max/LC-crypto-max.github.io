@@ -1,6 +1,6 @@
 ---
 title: Elasticsearch 入门实战：在 Ubuntu 虚拟机中搭建 ES 并完成索引与查询
-date: 2026-03-25
+date: 2026-03-25 00:00:00
 tags:
   - Elasticsearch
   - Linux

@@ -1,6 +1,6 @@
 ---
 title: RabbitMQ入门
-date: 2026-03-18
+date: 2026-03-18 00:00:00
 tags:
   - RabbitMQ
   - 消息队列
